@@ -1,0 +1,77 @@
+$ kubectl --context k3d-mipt-lab4 get node
+NAME                     STATUS   ROLES                  AGE     VERSION
+k3d-mipt-lab4-server-0   Ready    control-plane,master   9m39s   v1.31.5+k3s1
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 get pods,svc,pvc,networkpolicy
+NAME                         READY   STATUS    RESTARTS   AGE
+pod/app-5fbbf96659-j9lpx     1/1     Running   0          102s
+pod/db-0                     1/1     Running   0          90s
+pod/nginx-554d9db796-6zrmv   1/1     Running   0          8m
+
+NAME               TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+service/app        ClusterIP   10.43.145.232   <none>        8080/TCP       8m
+service/db         ClusterIP   None            <none>        5432/TCP       8m
+service/nginx      NodePort    10.43.89.250    <none>        80:30080/TCP   8m
+service/postgres   ClusterIP   10.43.118.228   <none>        5432/TCP       102s
+
+NAME                                STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/pgdata-db-0   Bound    pvc-d4bae67d-03aa-4945-8fed-fc51d20d6134   1Gi        RWO            local-path     <unset>                 8m
+
+NAME                                           POD-SELECTOR           AGE
+networkpolicy.networking.k8s.io/allow-app      app=notes              7m59s
+networkpolicy.networking.k8s.io/allow-db       app=db                 7m59s
+networkpolicy.networking.k8s.io/allow-dns      app in (nginx,notes)   7m59s
+networkpolicy.networking.k8s.io/allow-nginx    app=nginx              7m59s
+networkpolicy.networking.k8s.io/deny-ingress   <none>                 7m58s
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 exec lab4-verify-6b402 -- curl -fsS --max-time 5 -i http://nginx/health
+HTTP/1.1 200 OK
+Server: nginx
+Date: Tue, 08 Dec 2026 09:40:12 GMT
+Content-Type: application/json
+Content-Length: 15
+Connection: keep-alive
+
+{"status":"ok"}
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 exec lab4-verify-6b402 -- curl -fsS --max-time 5 -i --json '{"text":"Lab 4 PVC smoke test 568eec"}' http://nginx/notes
+HTTP/1.1 201 Created
+Server: nginx
+Date: Tue, 08 Dec 2026 09:40:13 GMT
+Content-Type: application/json
+Content-Length: 88
+Connection: keep-alive
+
+{"text":"Lab 4 PVC smoke test 568eec","id":3,"created_at":"2026-12-08T09:40:13.148663Z"}
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 delete pod db-0 --timeout=75s
+pod "db-0" deleted
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 rollout status statefulset/db --timeout=90s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 exec lab4-verify-6b402 -- curl -fsS --max-time 5 --retry 6 --retry-delay 2 --retry-all-errors http://nginx/notes
+[{"text":"Lab 4 PVC smoke test f53d9a","id":1,"created_at":"2026-12-08T09:36:50.390776Z"},{"text":"Lab 4 PVC smoke test b82603","id":2,"created_at":"2026-12-08T09:38:38.979018Z"},{"text":"Lab 4 PVC smoke test 568eec","id":3,"created_at":"2026-12-08T09:40:13.148663Z"}]
+
+PASS: note #3 survived a new PostgreSQL pod; PVC UID stayed d4bae67d-03aa-4945-8fed-fc51d20d6134.
+
+$ curl.exe -fsSi http://127.0.0.1:8080/health
+HTTP/1.1 200 OK
+Server: nginx
+Date: Tue, 08 Dec 2026 09:40:10 GMT
+Content-Type: application/json
+Content-Length: 15
+Connection: keep-alive
+
+{"status":"ok"}
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 exec lab4-verify-6b402 -- curl -fsS --max-time 5 http://app:8080/health
+curl: (7) Failed to connect to app port 8080 after 1 ms: Could not connect to server
+command terminated with exit code 7
+
+$ kubectl --context k3d-mipt-lab4 -n notes-lab4 exec lab4-verify-6b402 -- curl -fsS --max-time 5 http://postgres:5432
+curl: (7) Failed to connect to postgres port 5432 after 1 ms: Could not connect to server
+command terminated with exit code 7
+
+PASS: an unrelated pod can reach Nginx; direct connections to app and PostgreSQL failed.

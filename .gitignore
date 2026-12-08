@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+.venv/
+.work/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+k8s/postgres.env
