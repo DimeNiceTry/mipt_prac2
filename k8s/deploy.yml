@@ -1,0 +1,45 @@
+---
+- name: Deploy Notes to Kubernetes
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kube_context: k3d-mipt-lab4
+    kubectl_binary: kubectl
+    kubectl: ["{{ kubectl_binary }}", --context, "{{ kube_context }}"]
+  module_defaults:
+    ansible.builtin.command:
+      chdir: "{{ playbook_dir }}/.."
+  tasks:
+    - name: Create the lab namespace
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['apply', '-f', 'k8s/namespace.yaml'] }}"
+      register: namespace_apply
+      changed_when: "' created' in namespace_apply.stdout"
+
+    - name: Check for existing PostgreSQL credentials
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'notes-lab4', 'get', 'secret', 'postgres-credentials', '--ignore-not-found', '-o', 'name'] }}"
+      register: db_secret
+      changed_when: false
+
+    - name: Create PostgreSQL Secret from the local env file
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'notes-lab4', 'create', 'secret', 'generic', 'postgres-credentials', '--from-env-file=k8s/postgres.env'] }}"
+      when: not db_secret.stdout
+      no_log: true
+
+    - name: Apply Kubernetes manifests with Kustomize
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['apply', '-k', '.'] }}"
+      register: manifests_apply
+      changed_when: "' created' in manifests_apply.stdout or ' configured' in manifests_apply.stdout"
+
+    - name: Wait for PostgreSQL, Notes and Nginx
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'notes-lab4', 'rollout', 'status', item, '--timeout=180s'] }}"
+      loop:
+        - statefulset/db
+        - deployment/app
+        - deployment/nginx
+      changed_when: false
